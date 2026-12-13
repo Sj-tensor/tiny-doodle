@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyDoodle</title>
+<style>
+  :root { color-scheme: light; --ink: #1d2433; --soft: #667085; --line: #d5dae3; --accent: #2f6fed; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: #f5f6f9; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 28px; }
+  p { margin: 4px 0 16px; color: var(--soft); }
+  canvas { display: block; width: 100%; aspect-ratio: 1; background: #fff; border: 1px solid var(--line); border-radius: 12px; cursor: crosshair; touch-action: none; }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 16px 0; min-height: 44px; }
+  #answer { font-size: 20px; font-weight: 600; }
+  button { padding: 10px 20px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: 12px; margin: 8px 0; }
+  .track { height: 10px; border-radius: 5px; background: #e6e9f0; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); }
+  .percent { text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TinyDoodle</h1>
+  <p>Draw one of these: <span id="classes"></span>.</p>
+  <canvas id="pad" width="960" height="960" aria-label="Drawing area"></canvas>
+  <div class="bar">
+    <div id="answer" aria-live="polite">Draw something!</div>
+    <button id="clear">Clear</button>
+  </div>
+  <ol id="guesses"></ol>
+</main>
+<script>
+const pad = document.getElementById("pad");
+const pen = pad.getContext("2d");
+const answer = document.getElementById("answer");
+const guesses = document.getElementById("guesses");
+pen.lineWidth = 14;
+pen.lineCap = pen.lineJoin = "round";
+pen.strokeStyle = "#1d2433";
+
+let strokes = [];   // [[xs, ys], ...]
+let current = null; // the stroke that the user draws now
+let request = 0;    // ignore answers to old requests
+
+function addPoint(event) {
+  const box = pad.getBoundingClientRect();
+  const x = (event.clientX - box.left) * pad.width / box.width;
+  const y = (event.clientY - box.top) * pad.height / box.height;
+  const [xs, ys] = current;
+  pen.beginPath();
+  pen.moveTo(xs.at(-1) ?? x, ys.at(-1) ?? y);
+  pen.lineTo(x, y);
+  pen.stroke();
+  xs.push(x);
+  ys.push(y);
+}
+
+async function guess() {
+  const id = ++request;
+  try {
+    const response = await fetch("/api/guess", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strokes }),
+    });
+    if (!response.ok) throw new Error(response.status);
+    const result = await response.json();
+    if (id === request) show(result);
+  } catch {
+    if (id === request) answer.textContent = "The server did not answer. Try again.";
+  }
+}
+
+function show(result) {
+  answer.textContent = `I see: ${result[0].name}`;
+  guesses.replaceChildren(...result.map(({ name, probability }) => {
+    const percent = Math.round(probability * 100) + "%";
+    const row = document.createElement("li");
+    row.innerHTML = `<span></span><div class="track"><div class="fill"></div></div><span class="percent"></span>`;
+    row.children[0].textContent = name;
+    row.querySelector(".fill").style.width = percent;
+    row.children[2].textContent = percent;
+    return row;
+  }));
+}
+
+pad.addEventListener("pointerdown", event => {
+  if (current || event.button !== 0) return;
+  pad.setPointerCapture(event.pointerId);
+  current = [[], []];
+  strokes.push(current);
+  addPoint(event);
+});
+pad.addEventListener("pointermove", event => { if (current && event.isPrimary) addPoint(event); });
+for (const type of ["pointerup", "pointercancel"]) {
+  pad.addEventListener(type, event => {
+    if (!current || !event.isPrimary) return;
+    current = null;
+    guess();
+  });
+}
+
+document.getElementById("clear").addEventListener("click", () => {
+  strokes = [];
+  current = null;
+  request++;
+  pen.clearRect(0, 0, pad.width, pad.height);
+  guesses.replaceChildren();
+  answer.textContent = "Draw something!";
+});
+
+fetch("/api/classes").then(r => r.json()).then(names => {
+  document.getElementById("classes").textContent = names.join(", ");
+});
+</script>
+</body>
+</html>

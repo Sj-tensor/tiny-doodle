@@ -1,0 +1,21 @@
+{
+  "test_doodles": 10000,
+  "baseline_accuracy": 0.6958,
+  "accuracy": 0.9498,
+  "top3_accuracy": 0.9827,
+  "accuracy_recognized": 0.9760388559093363,
+  "accuracy_not_recognized": 0.6190476190476191,
+  "not_recognized_doodles": 735,
+  "accuracy_per_class": {
+    "apple": 0.974,
+    "bat": 0.908,
+    "car": 0.966,
+    "cat": 0.923,
+    "fish": 0.934,
+    "flower": 0.943,
+    "house": 0.983,
+    "star": 0.956,
+    "tree": 0.942,
+    "umbrella": 0.969
+  }
+}
