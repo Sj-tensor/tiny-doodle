@@ -33,5 +33,5 @@ Some of these "mistakes" are wrong labels. For example, the first one is a clear
 ## Limits
 
 - The model always picks one of its 10 classes. If you draw a dog, it still gives one of the 10 names, and it can show a high percentage.
-- It guesses after each stroke, but it was trained on finished doodles. Early guesses can be wrong. We did not measure this.
+- It guesses while you draw, but it was trained on finished doodles. Early guesses can be wrong. We did not measure this.
 - We checked the browser app by hand with a house and a star only. Both were correct.

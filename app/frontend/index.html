@@ -4,64 +4,147 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TinyDoodle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Syne:wght@800&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: light; --ink: #1d2433; --soft: #667085; --line: #d5dae3; --accent: #2f6fed; }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 24px 16px; background: #f5f6f9; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 480px; margin: 0 auto; }
-  h1 { margin: 0; font-size: 28px; }
-  p { margin: 4px 0 16px; color: var(--soft); }
-  canvas { display: block; width: 100%; aspect-ratio: 1; background: #fff; border: 1px solid var(--line); border-radius: 12px; cursor: crosshair; touch-action: none; }
-  .bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 16px 0; min-height: 44px; }
-  #answer { font-size: 20px; font-weight: 600; }
-  button { padding: 10px 20px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  ol { list-style: none; margin: 0; padding: 0; }
-  li { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: 12px; margin: 8px 0; }
-  .track { height: 10px; border-radius: 5px; background: #e6e9f0; overflow: hidden; }
-  .fill { height: 100%; background: var(--accent); }
+  /* --aura is the color of the current guess. --power (0 to 1) is how sure the model is. */
+  @property --aura { syntax: "<color>"; inherits: true; initial-value: #cfd6e6; }
+  @property --power { syntax: "<number>"; inherits: true; initial-value: 0; }
+  :root { color-scheme: dark; --ink: #f6f7fb; --soft: #a3a9ba; --line: #ffffff1f; --aura: #cfd6e6; --power: 0; transition: --aura .6s, --power .6s; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; min-height: 100vh; background: #07080c; color: var(--ink); font: 16px/1.5 Figtree, system-ui, sans-serif; overflow-x: clip; }
+
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .light { position: absolute; width: 130vmax; height: 130vmax; translate: -50% -50%; opacity: calc(.22 + var(--power) * .5);
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--aura) 60%, transparent), color-mix(in srgb, var(--aura) 16%, transparent) 45%, transparent); }
+  .sky svg { position: absolute; width: 150px; opacity: .13; animation: drift 16s ease-in-out infinite alternate; }
+  @keyframes drift { from { transform: translateY(-14px) rotate(-5deg); } to { transform: translateY(14px) rotate(5deg); } }
+
+  main { max-width: 1320px; min-height: 100vh; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
+  .play { display: grid; grid-template-columns: min(620px, 62vh) minmax(0, 1fr); gap: clamp(32px, 6vw, 80px); align-items: center; }
+
+  .stage { position: relative; aspect-ratio: 1; }
+  .ring { position: absolute; inset: 0; border: 2px solid var(--aura); border-radius: 36px; opacity: 0; pointer-events: none; }
+  .ring.go { animation: ring .9s ease-out; }
+  @keyframes ring { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.22); } }
+  canvas { position: relative; display: block; width: 100%; height: 100%; border-radius: 36px; background: #0b0d13; cursor: crosshair; touch-action: none;
+    border: 1.5px solid color-mix(in srgb, var(--aura) calc(25% + var(--power) * 75%), transparent);
+    box-shadow: 0 0 calc(20px + var(--power) * 90px) color-mix(in srgb, var(--aura) calc(10% + var(--power) * 45%), transparent); }
+
+  h1 { margin: 0; font: 800 22px/1 Syne, system-ui, sans-serif; }
+  .lead { margin: 8px 0 clamp(20px, 5vh, 48px); color: var(--soft); max-width: 60ch; }
+  .play section { container-type: inline-size; }
+  .says { color: var(--soft); font-size: 18px; }
+  #answer { margin: 0 0 24px; min-height: 1.1em; font: 800 clamp(30px, 14cqi, 112px)/1.1 Syne, system-ui, sans-serif; letter-spacing: -.03em; color: var(--aura); overflow-wrap: anywhere; }
+  #answer.wait { color: var(--ink); }
+  #guesses { list-style: none; margin: 0 0 24px; padding: 0; min-height: 108px; }
+  #guesses li { display: grid; grid-template-columns: 84px 1fr 48px; align-items: center; gap: 14px; height: 36px; }
+  .track { height: 8px; border-radius: 4px; background: #ffffff1a; overflow: hidden; }
+  .fill { height: 100%; width: 100%; border-radius: 4px; transform-origin: left; transition: transform .4s; }
   .percent { text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+  button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: #ffffff0d; transition: border-color .2s, background .2s; }
+  button:hover { background: #ffffff1c; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  #clear { min-height: 48px; padding: 0 28px; border-radius: 24px; font-weight: 600; }
+
+  .tiles { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 12px; }
+  .tiles button { padding: 10px 4px 8px; border-radius: 18px; font-size: 14px; color: var(--soft); }
+  .tiles button:hover, .tiles button.on { border-color: var(--own); color: var(--ink); }
+  .tiles svg { display: block; width: 44px; height: 44px; margin: 0 auto 4px; }
+  svg path { fill: none; stroke: var(--own, #fff); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+  .sky svg path { stroke-width: 4; }
+
+  @media (max-width: 760px) {
+    main { padding: 20px 16px; justify-content: start; }
+    .play { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    .lead { margin-bottom: 16px; }
+    .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .tiles button { font-size: 13px; }
+    .sky svg { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, :root { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
+<div class="sky" id="sky"><div class="light" id="light"></div></div>
 <main>
-  <h1>TinyDoodle</h1>
-  <p>Draw one of these: <span id="classes"></span>.</p>
-  <canvas id="pad" width="960" height="960" aria-label="Drawing area"></canvas>
-  <div class="bar">
-    <div id="answer" aria-live="polite">Draw something!</div>
-    <button id="clear">Clear</button>
+  <div class="play">
+    <div class="stage">
+      <div class="ring" id="ring"></div>
+      <canvas id="pad" width="960" height="960" aria-label="Drawing area"></canvas>
+    </div>
+    <section>
+      <h1>TinyDoodle</h1>
+      <p class="lead">Draw in the box. A tiny neural network guesses while you draw.</p>
+      <div class="says" id="says">Ready</div>
+      <div id="answer" class="wait" aria-live="polite">Draw!</div>
+      <ol id="guesses"></ol>
+      <button id="clear">Clear</button>
+    </section>
   </div>
-  <ol id="guesses"></ol>
+  <div class="tiles" id="tiles" aria-label="Show an example doodle"></div>
 </main>
 <script>
-const pad = document.getElementById("pad");
+const COLORS = {
+  apple: "#ff4d5e", bat: "#a98bff", car: "#38b6ff", cat: "#ff9838", fish: "#1fe0cf",
+  flower: "#ff6db3", house: "#ffbf47", star: "#ffe75c", tree: "#52e07c", umbrella: "#6f9bff",
+};
+const $ = id => document.getElementById(id);
+const pad = $("pad");
 const pen = pad.getContext("2d");
-const answer = document.getElementById("answer");
-const guesses = document.getElementById("guesses");
-pen.lineWidth = 14;
-pen.lineCap = pen.lineJoin = "round";
-pen.strokeStyle = "#1d2433";
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-let strokes = [];   // [[xs, ys], ...]
-let current = null; // the stroke that the user draws now
-let request = 0;    // ignore answers to old requests
+let strokes = [];    // [[xs, ys], ...]
+let current = null;  // the stroke that the user draws now
+let request = 0;     // ignore answers to old requests
+let lastGuess = 0;   // time of the last request
+let best = null;     // name of the current top guess
+let demo = 0;        // id of the running example; a new id stops the old one
+let isExample = false;
+let examples = {};
 
-function addPoint(event) {
-  const box = pad.getBoundingClientRect();
-  const x = (event.clientX - box.left) * pad.width / box.width;
-  const y = (event.clientY - box.top) * pad.height / box.height;
-  const [xs, ys] = current;
-  pen.beginPath();
-  pen.moveTo(xs.at(-1) ?? x, ys.at(-1) ?? y);
-  pen.lineTo(x, y);
-  pen.stroke();
-  xs.push(x);
-  ys.push(y);
+/* ---------- drawing ---------- */
+
+// The glow color follows --aura, so paint again while that color changes.
+let paintUntil = 0, painting = false;
+function paint(duration = 0) {
+  paintUntil = Math.max(paintUntil, performance.now() + duration);
+  if (!painting) { painting = true; requestAnimationFrame(frame); }
 }
+
+function frame(now) {
+  const style = getComputedStyle(document.documentElement);
+  const aura = style.getPropertyValue("--aura");
+  const power = +style.getPropertyValue("--power");
+  const path = new Path2D();
+  for (const [xs, ys] of strokes) {
+    path.moveTo(xs[0], ys[0]);
+    if (xs.length === 1) path.lineTo(xs[0], ys[0]);
+    for (let i = 1; i < xs.length; i++) path.lineTo(xs[i], ys[i]);
+  }
+  pen.clearRect(0, 0, pad.width, pad.height);
+  pen.lineCap = pen.lineJoin = "round";
+  pen.strokeStyle = pen.shadowColor = aura;
+  for (const blur of [30 + power * 90, 24]) {
+    pen.shadowBlur = blur;
+    pen.lineWidth = 18;
+    pen.stroke(path);
+  }
+  pen.shadowBlur = 0;
+  pen.strokeStyle = "#fff";
+  pen.lineWidth = 10;
+  pen.stroke(path);
+  if (now < paintUntil) requestAnimationFrame(frame);
+  else painting = false;
+}
+
+/* ---------- guessing ---------- */
 
 async function guess() {
   const id = ++request;
+  lastGuess = performance.now();
   try {
     const response = await fetch("/api/guess", {
       method: "POST",
@@ -72,31 +155,77 @@ async function guess() {
     const result = await response.json();
     if (id === request) show(result);
   } catch {
-    if (id === request) answer.textContent = "The server did not answer. Try again.";
+    if (id === request) $("says").textContent = "The server did not answer. Try again.";
   }
 }
 
+function guessSoon() { if (performance.now() - lastGuess > 150) guess(); }
+
+function setAura(color, power) {
+  document.documentElement.style.setProperty("--aura", color);
+  document.documentElement.style.setProperty("--power", power);
+  paint(700);
+}
+
 function show(result) {
-  answer.textContent = `I see: ${result[0].name}`;
-  guesses.replaceChildren(...result.map(({ name, probability }) => {
-    const percent = Math.round(probability * 100) + "%";
-    const row = document.createElement("li");
-    row.innerHTML = `<span></span><div class="track"><div class="fill"></div></div><span class="percent"></span>`;
+  const top = result[0];
+  setAura(COLORS[top.name], top.probability);
+  $("says").textContent = top.probability > .9 ? "I am sure. This is:" : top.probability > .5 ? "I think it is:" : "Maybe it is:";
+  $("answer").className = "";
+  if (top.name !== best) {
+    best = top.name;
+    $("answer").textContent = best;
+    $("ring").classList.remove("go");
+    $("ring").offsetWidth; // restart the animation
+    $("ring").classList.add("go");
+    for (const tile of $("tiles").children) tile.classList.toggle("on", tile.dataset.name === best);
+  }
+  result.forEach(({ name, probability }, i) => {
+    const row = $("guesses").children[i] ?? $("guesses").appendChild(document.createElement("li"));
+    if (!row.children.length) row.innerHTML = `<span></span><div class="track"><div class="fill"></div></div><span class="percent"></span>`;
     row.children[0].textContent = name;
-    row.querySelector(".fill").style.width = percent;
-    row.children[2].textContent = percent;
-    return row;
-  }));
+    row.querySelector(".fill").style.background = COLORS[name];
+    row.querySelector(".fill").style.transform = `scaleX(${probability})`;
+    row.children[2].textContent = Math.round(probability * 100) + "%";
+  });
+}
+
+function clear() {
+  demo++;
+  request++;
+  strokes = [];
+  current = best = null;
+  isExample = false;
+  setAura("#cfd6e6", 0);
+  $("guesses").replaceChildren();
+  $("says").textContent = "Ready";
+  $("answer").textContent = "Draw!";
+  $("answer").className = "wait";
+  for (const tile of $("tiles").children) tile.classList.remove("on");
+}
+
+/* ---------- pointer ---------- */
+
+function addPoint(event) {
+  const box = pad.getBoundingClientRect();
+  current[0].push((event.clientX - box.left) * pad.width / box.width);
+  current[1].push((event.clientY - box.top) * pad.height / box.height);
+  paint();
 }
 
 pad.addEventListener("pointerdown", event => {
   if (current || event.button !== 0) return;
+  if (isExample) clear();
   pad.setPointerCapture(event.pointerId);
   current = [[], []];
   strokes.push(current);
   addPoint(event);
 });
-pad.addEventListener("pointermove", event => { if (current && event.isPrimary) addPoint(event); });
+pad.addEventListener("pointermove", event => {
+  if (!current || !event.isPrimary) return;
+  addPoint(event);
+  guessSoon();
+});
 for (const type of ["pointerup", "pointercancel"]) {
   pad.addEventListener(type, event => {
     if (!current || !event.isPrimary) return;
@@ -104,18 +233,76 @@ for (const type of ["pointerup", "pointercancel"]) {
     guess();
   });
 }
+$("clear").addEventListener("click", clear);
 
-document.getElementById("clear").addEventListener("click", () => {
-  strokes = [];
-  current = null;
-  request++;
-  pen.clearRect(0, 0, pad.width, pad.height);
-  guesses.replaceChildren();
-  answer.textContent = "Draw something!";
-});
+/* ---------- examples: real QuickDraw doodles, drawn point by point ---------- */
 
-fetch("/api/classes").then(r => r.json()).then(names => {
-  document.getElementById("classes").textContent = names.join(", ");
+async function drawExample(name) {
+  clear();
+  const id = demo;
+  isExample = true;
+  const drawing = examples[name][0];
+  examples[name].push(examples[name].shift()); // the next click shows a different one
+  const xs = drawing.flatMap(s => s[0]), ys = drawing.flatMap(s => s[1]);
+  const scale = 660 / Math.max(Math.max(...xs), Math.max(...ys));
+  const dx = (960 - Math.max(...xs) * scale) / 2, dy = (960 - Math.max(...ys) * scale) / 2;
+  for (const [sx, sy] of drawing) {
+    const stroke = [[sx[0] * scale + dx], [sy[0] * scale + dy]];
+    strokes.push(stroke);
+    for (let i = 1; i < sx.length; i++) {
+      const x0 = stroke[0].at(-1), y0 = stroke[1].at(-1);
+      const x1 = sx[i] * scale + dx, y1 = sy[i] * scale + dy;
+      const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 45);
+      for (let k = 1; k <= steps; k++) {
+        stroke[0].push(x0 + (x1 - x0) * k / steps);
+        stroke[1].push(y0 + (y1 - y0) * k / steps);
+        if (still) continue;
+        paint();
+        guessSoon();
+        await new Promise(requestAnimationFrame);
+        if (id !== demo) return;
+      }
+    }
+  }
+  paint();
+  guess();
+}
+
+function doodleSvg(drawing) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const w = Math.max(...drawing.flatMap(s => s[0])), h = Math.max(...drawing.flatMap(s => s[1]));
+  svg.setAttribute("viewBox", `${(w - 255) / 2 - 12} ${(h - 255) / 2 - 12} 279 279`);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", drawing.map(([xs, ys]) => "M" + xs.map((x, i) => `${x} ${ys[i]}`).join("L")).join(""));
+  svg.append(path);
+  return svg;
+}
+
+// The light stays behind the drawing box
+function placeLight() {
+  const box = pad.getBoundingClientRect();
+  $("light").style.left = box.left + box.width / 2 + "px";
+  $("light").style.top = box.top + box.height / 2 + "px";
+}
+addEventListener("resize", placeLight);
+addEventListener("scroll", placeLight, { passive: true });
+placeLight();
+
+fetch("/api/examples").then(r => r.json()).then(data => {
+  examples = data;
+  const spots = [[2, 6], [4, 42], [1, 74], [46, -7], [88, 5], [92, 38], [86, 70], [60, 88], [30, 91], [72, -5]];
+  Object.keys(data).forEach((name, i) => {
+    const tile = document.createElement("button");
+    tile.dataset.name = name;
+    tile.style.setProperty("--own", COLORS[name]);
+    tile.append(doodleSvg(data[name][0]), name);
+    tile.addEventListener("click", () => drawExample(name));
+    $("tiles").append(tile);
+
+    const far = doodleSvg(data[name][1]);
+    far.style.cssText = `left:${spots[i][0]}%;top:${spots[i][1]}%;animation-delay:${-i * 3}s`;
+    $("sky").append(far);
+  });
 });
 </script>
 </body>

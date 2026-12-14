@@ -2,7 +2,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from app.backend.main import app
-from src.data import rasterize
+from src.data import CLASSES, rasterize
 
 client = TestClient(app)
 
@@ -35,3 +35,11 @@ def test_bad_input_is_rejected():
 
 def test_page_loads():
     assert "TinyDoodle" in client.get("/").text
+
+
+def test_examples_are_guessed_correctly():
+    examples = client.get("/api/examples").json()
+    assert list(examples) == CLASSES
+    for name, drawings in examples.items():
+        for strokes in drawings:
+            assert client.post("/api/guess", json={"strokes": strokes}).json()[0]["name"] == name

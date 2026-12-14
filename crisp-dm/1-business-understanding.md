@@ -2,7 +2,7 @@
 
 ## Goal
 
-A person draws a doodle on a web page, and the app guesses what it is after each stroke.
+A person draws a doodle on a web page, and the app guesses what it is while they draw.
 
 ## Scope
 

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, FiniteFloat
 
-from src.data import CLASSES, ROOT
+from src.data import ROOT
 from src.model import load_model, predict
 
 app = FastAPI(title="TinyDoodle")
@@ -24,12 +24,14 @@ class Doodle(BaseModel):
 
 @app.get("/")
 def page():
-    return FileResponse(ROOT / "app" / "frontend" / "index.html")
+    # no-cache: the browser must check for a newer page each time
+    return FileResponse(ROOT / "app" / "frontend" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/api/classes")
-def classes():
-    return CLASSES
+@app.get("/api/examples")
+def examples():
+    # 3 real QuickDraw doodles for each class: {"apple": [strokes, ...], ...}
+    return FileResponse(ROOT / "app" / "frontend" / "examples.json")
 
 
 @app.post("/api/guess")
