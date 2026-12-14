@@ -1,8 +1,8 @@
 # TinyDoodle
 
-[![TinyDoodle guesses a cat while a person draws it. Click to watch the demo video.](reports/demo-preview.gif)](video1951599765.mp4)
+[![TinyDoodle guesses a cat while a person draws it. Click to watch the demo video.](reports/demo-preview.gif)](https://youtu.be/1E9yh3Lk9ls)
 
-**[▶ Watch the demo video](video1951599765.mp4)** (9 minutes, with sound)
+**[▶ Watch the demo video](https://youtu.be/1E9yh3Lk9ls)** (9 minutes, with sound)
 
 **[📄 Read the project report (PDF)](report/report.pdf)**
 
