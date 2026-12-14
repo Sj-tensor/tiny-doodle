@@ -1,0 +1,386 @@
+% Build in this folder: latexmk -pdf report.tex
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[a4paper,margin=18mm,columnsep=7mm]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{booktabs,graphicx,caption,enumitem,titlesec}
+\usepackage{siunitx}
+\usepackage{tikz,pgfplots}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{positioning,arrows.meta}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{1F3A5F}
+\definecolor{hot}{HTML}{C8553D}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\textfloatsep}{10pt plus 2pt}
+\setlength{\intextsep}{7pt plus 2pt}
+\setlist{nosep,leftmargin=*}
+\titleformat{\section}{\normalfont\large\bfseries\color{ink}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.1ex plus .3ex}{0.5ex}
+\titlespacing*{\subsection}{0pt}{0.8ex plus .2ex}{0.3ex}
+\pgfplotsset{report/.style={
+  width=\linewidth, height=4.3cm, axis lines=left, tick align=outside,
+  tick label style={font=\scriptsize}, label style={font=\footnotesize},
+  legend style={font=\scriptsize,draw=none,fill=none}}}
+
+\newcommand{\R}{\mathbb{R}}
+
+\title{\vspace{-8mm}\textbf{TinyDoodle: Real-Time Sketch Recognition\\with a 29k-Parameter CNN}\vspace{-2mm}}
+\author{Mann \quad Arda \quad Bernie \quad Pranith}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+TinyDoodle classifies hand-drawn sketches into 10 classes while the user draws.
+We followed the CRISP-DM process from problem definition to a running web application.
+A convolutional network with \num{29290} parameters, trained on \num{80000} QuickDraw sketches, reaches \SI{94.98}{\percent} top-1 accuracy on \num{10000} held-out sketches, against \SI{69.58}{\percent} for a nearest-centroid baseline.
+Two AutoML searches tested this design. Gradient-boosted trees on raw pixels reach \SI{85.8}{\percent}, and the best CNN from a 30-trial search gains 0.7 percentage points but needs 5.2 times the parameters.
+\end{abstract}
+
+\section{Method: CRISP-DM}
+CRISP-DM divides a data mining project into six phases~\cite{crispdm}.
+The phases form a cycle: a finding in one phase can change an earlier one (Fig.~\ref{fig:crisp}).
+Table~\ref{tab:crisp} gives the main decision and the evidence for each phase.
+Sections~\ref{sec:business}--\ref{sec:deploy} follow the same order.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, >={Stealth[length=1.8mm]},
+  phase/.style={draw=ink,fill=ink!7,rounded corners=2pt,minimum width=21mm,minimum height=8mm,align=center}]
+\node[phase] (b) {1. Business\\understanding};
+\node[phase,right=8mm of b] (d) {2. Data\\understanding};
+\node[phase,right=8mm of d] (p) {3. Data\\preparation};
+\node[phase,below=9mm of p] (m) {4. Modeling\\+ AutoML};
+\node[phase,left=8mm of m] (e) {5. Evaluation};
+\node[phase,left=8mm of e] (s) {6. Deployment};
+\draw[<->] (b)--(d);
+\draw[->] (d)--(p);
+\draw[<->] (p)--(m);
+\draw[->] (m)--(e);
+\draw[->] (e)--(s);
+\draw[->,dashed] (e)--(b);
+\end{tikzpicture}
+\caption{The CRISP-DM cycle. Double arrows show phases that inform each other. The dashed arrow returns evaluation findings to the project goals.}
+\label{fig:crisp}
+\end{figure}
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{CRISP-DM phases in this project.}
+\label{tab:crisp}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Phase & Main decision & Evidence & Artifact \\
+\midrule
+1. Business understanding & 10 classes, CPU only, live guesses & Success criteria (Sec.~\ref{sec:business}) & \texttt{crisp-dm/1-*.md} \\
+2. Data understanding & Keep the sketches that Google's model missed & EDA on \num{100000} sketches & \texttt{eda.ipynb} \\
+3. Data preparation & One rasterizer for training and serving & Invariance test, 1000/1000 & \texttt{src/data.py} \\
+4. Modeling & Small CNN on $28\times28$ images & FLAML and Optuna searches & \texttt{src/model.py}, \texttt{src/automl.py} \\
+5. Evaluation & Accept the model & \num{10000} test sketches & \texttt{metrics.json} \\
+6. Deployment & Local FastAPI service & API tests, live demo & \texttt{app/} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Business Understanding}\label{sec:business}
+\textbf{Goal.} A person draws on a web page, and the system names the object before the drawing is complete.
+\textbf{Task.} Learn $f_\theta:\mathcal{S}\to\Delta^{9}$, a map from a stroke sequence to a probability distribution over $K=10$ classes: apple, bat, car, cat, fish, flower, house, star, tree, and umbrella.
+\textbf{Success criteria.}
+\begin{enumerate}
+\item Test accuracy is clearly above chance (\SI{10}{\percent}) and above a baseline with no neural network.
+\item Training and inference run on a normal CPU.
+\item The system works on real mouse input, not only on dataset files.
+\end{enumerate}
+The other 335 QuickDraw classes, user accounts, and storage of drawings are out of scope.
+
+\section{Data Understanding}\label{sec:eda}
+The source is the simplified \emph{Quick, Draw!} dataset~\cite{quickdraw}.
+Each record holds a label, a country code, a time stamp, a list of strokes, and a \texttt{recognized} flag.
+The flag tells if Google's model guessed the sketch during the game.
+We took the first \num{10000} records of each class.
+They come from 166 country codes and were drawn between January and March 2017.
+
+\subsection{Exploratory data analysis}
+The EDA asked four questions.
+
+\textbf{Is the data clean?}
+There are no missing values and no duplicate \texttt{key\_id} values in \num{100000} records. The classes are balanced by construction.
+
+\textbf{How complex is a sketch?}
+The distributions have long right tails (Fig.~\ref{fig:strokes}).
+The median is 3 strokes and 40 points, the 99th percentile is 17 strokes, and the maximum is 102 strokes.
+Complexity depends on the class: the median cat has 10 strokes, and the median star has 1.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[report,height=3.7cm,ybar,bar width=4.6mm,ymin=0,xlabel={Strokes per sketch (15 = 15 or more)},ylabel={Sketches ($\times10^3$)},xtick={1,3,5,7,9,11,13,15},enlarge x limits=0.05,axis x line*=bottom]
+\addplot[fill=ink!65,draw=none] coordinates {(1,16.30) (2,17.91) (3,21.48) (4,12.41) (5,8.20) (6,5.38) (7,4.01) (8,2.98) (9,2.44) (10,2.07) (11,1.65) (12,1.39) (13,1.01) (14,0.74) (15,2.03)};
+\end{axis}
+\end{tikzpicture}
+\caption{Stroke count for \num{100000} sketches.}
+\label{fig:strokes}
+\end{figure}
+
+\textbf{How noisy are the labels?}
+Google's model recognized \SI{92.7}{\percent} of the sketches.
+The rate is lowest for bat (\SI{82.1}{\percent}) and cat (\SI{83.7}{\percent}), and highest for house (\SI{97.9}{\percent}).
+Sketches that were not recognized are more complex: the median is 8 strokes, against 3 for the others.
+
+\textbf{Are the classes separable in pixel space?}
+The class means are distinct for house, star, and umbrella, but diffuse for bat, cat, and fish (Fig.~\ref{fig:means}).
+A template method should therefore work in part, and a model with local, shift-tolerant features should do better.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{../crisp-dm/2-data-understanding/figures/average_doodles.png}
+\caption{Mean image of \num{2000} sketches for each class.}
+\label{fig:means}
+\end{figure}
+
+\section{Data Preparation}\label{sec:prep}
+\textbf{Selection.} We kept the \SI{7.3}{\percent} of sketches that were not recognized. Real users also draw badly, and a filter would inflate the test score.
+
+\textbf{Rasterization.} A sketch is a set of points $p=(x,y)$ in strokes. With bounding box size $(w,h)$ and bounding box center $c$, each point maps to a canvas of side $sN$:
+\begin{equation}
+p' = \frac{s\,(N-2m)}{\max(w,h)}\,(p-c) + \frac{sN}{2}\mathbf{1},
+\end{equation}
+where $N=28$ is the image size, $m=2$ the margin, and $s=4$ the supersampling factor.
+Lines are drawn on the $112\times112$ canvas, then reduced to $28\times28$ with a box filter for antialiasing.
+The result does not depend on position or scale.
+In a check on \num{1000} sketches that were moved and scaled, the predicted class never changed.
+
+\textbf{No training--serving skew.} The training pipeline and the web service call the same \texttt{rasterize()} function.
+
+\textbf{Split.} Each class gives \num{8000} training, \num{1000} validation, and \num{1000} test sketches. The sets do not share a \texttt{key\_id}. The dataset does not identify the artist, so one person can appear in more than one set.
+
+\section{Modeling}\label{sec:model}
+\subsection{Architecture}
+The model is a three-block CNN (Fig.~\ref{fig:arch}, Table~\ref{tab:arch}).
+Each block computes
+\begin{equation}
+h_{\ell} = \mathrm{MaxPool}_{2}\big(\mathrm{ReLU}(\mathrm{BN}(W_{\ell} * h_{\ell-1} + b_{\ell}))\big),
+\end{equation}
+with $3\times3$ kernels.
+The channel count doubles in each block while max pooling halves the resolution.
+Units in the last feature map have a receptive field of $22\times22$ pixels, which covers most of the sketch.
+A dropout layer ($p=0.3$) and one linear layer give the class scores.
+One forward pass needs \num{1.92} million multiply--accumulate operations.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\tiny, >={Stealth[length=1.4mm]},
+  fmap/.style={draw=ink,fill=ink!#1}, node distance=2mm]
+\node[fmap=0,minimum size=15mm,inner sep=0] (x) at (0,0) {\includegraphics[width=14mm]{cat.png}};
+\foreach \i in {2,1,0} \draw[fmap=12] (1.55+\i*0.1,-0.55+\i*0.1) rectangle ++(1.0,1.0);
+\foreach \i in {3,2,1,0} \draw[fmap=25] (3.35+\i*0.1,-0.45+\i*0.1) rectangle ++(0.72,0.72);
+\foreach \i in {5,4,3,2,1,0} \draw[fmap=40] (5.05+\i*0.1,-0.45+\i*0.1) rectangle ++(0.42,0.42);
+\foreach \i in {0,...,9} \draw[draw=ink,fill=ink!8] (7.0,-0.75+\i*0.15) rectangle ++(0.15,0.15);
+\fill[hot] (7.0,0.15) rectangle ++(0.15,0.15);
+\draw[->] (0.82,0)--(1.45,0);
+\draw[->] (2.85,0)--(3.28,0);
+\draw[->] (4.47,0)--(4.98,0);
+\draw[->] (6.1,0)--(6.9,0);
+\node at (0,-1.05) {$1\times28\times28$};
+\node at (2.15,-1.05) {$16\times14\times14$};
+\node at (3.85,-1.05) {$32\times7\times7$};
+\node at (5.5,-1.05) {$64\times3\times3$};
+\node at (7.05,-1.05) {$\R^{10}$};
+\node at (2.15,1.0) {Block 1};
+\node at (3.85,1.0) {Block 2};
+\node at (5.5,1.0) {Block 3};
+\node at (7.0,1.0) {Softmax};
+\end{tikzpicture}
+\caption{Model architecture. Each block is a $3\times3$ convolution, batch normalization, ReLU, and $2\times2$ max pooling.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[h]
+\centering\small
+\caption{Parameters and operations for each layer.}
+\label{tab:arch}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Layer & Output & Parameters & MACs \\
+\midrule
+Conv $3\times3$ + BN & $16\times28\times28$ & \num{192} & \num{112896} \\
+Conv $3\times3$ + BN & $32\times14\times14$ & \num{4704} & \num{903168} \\
+Conv $3\times3$ + BN & $64\times7\times7$ & \num{18624} & \num{903168} \\
+Dropout + Linear & $10$ & \num{5770} & \num{5760} \\
+\midrule
+Total & & \num{29290} & \num{1924992} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training}
+We minimize the cross-entropy loss with AdamW~\cite{adamw} (weight decay $10^{-2}$) and a one-cycle schedule~\cite{onecycle} with a peak learning rate of $3\times10^{-3}$.
+Training runs for 12 epochs with batch size 256 and takes about 3 minutes on a laptop CPU.
+We keep the weights from the epoch with the best validation accuracy (\SI{94.78}{\percent}).
+
+\subsection{AutoML}\label{sec:automl}
+We chose the first configuration by hand. After the application worked, we used AutoML to test that choice.
+All search decisions used validation data only.
+
+\textbf{Stage 1: model family.}
+FLAML~\cite{flaml} searched four tree ensembles on the 784 raw pixel values, with a budget of \SI{300}{s} and \num{20000} training sketches.
+The best validation accuracies were \SI{85.11}{\percent} (LightGBM), \SI{85.05}{\percent} (XGBoost), \SI{80.15}{\percent} (random forest), and \SI{80.07}{\percent} (extra trees).
+LightGBM reached \SI{85.8}{\percent} on the test set.
+The trees used a quarter of the training data, so this is not a strict comparison, but the gap of 9 points supports a convolutional model.
+
+\textbf{Stage 2: architecture and hyperparameters.}
+Optuna~\cite{optuna} searched the space in Table~\ref{tab:space} with a Tree-structured Parzen Estimator and a median pruner.
+Each of the 30 trials trained for at most 3 epochs on all \num{80000} sketches. Trial 0 was our own configuration.
+The pruner stopped 11 trials early.
+The learning rate has the largest effect on which trials are good (PED-ANOVA importance 0.84). Dropout is second (0.08).
+Figure~\ref{fig:pareto} shows that accuracy grows slowly with model size.
+
+\begin{table}[h]
+\centering\small
+\caption{Search space, deployed values, and best values found.}
+\label{tab:space}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Hyperparameter & Range & Deployed & Optuna \\
+\midrule
+Blocks & $\{2,3\}$ & 3 & 3 \\
+Base width & $\{8,16,24,32\}$ & 16 & 24 \\
+Kernel size & $\{3,5\}$ & 3 & 5 \\
+Dropout & $[0,0.5]$ & 0.30 & 0.13 \\
+Peak learning rate & $[0.0005,0.02]$ & 0.003 & 0.019 \\
+Weight decay & $[10^{-4},10^{-1}]$ & 0.010 & 0.026 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[report,height=4.6cm,xmode=log,xmin=7,xmax=220,ymin=91,ymax=96.3,
+  xlabel={Parameters ($\times10^3$, log scale)},ylabel={Validation accuracy (\%)},
+  xtick={10,30,100},xticklabels={10,30,100},legend pos=south east,legend cell align=left]
+\addplot[only marks,mark=o,ink] coordinates {(8.9,93.00) (61.2,94.63) (8.9,91.41) (9.1,92.14) (61.2,94.96) (61.2,94.99) (104.7,95.46) (61.2,94.74) };
+\addplot[only marks,mark=square,ink!60] coordinates {(70.5,94.71) (29.0,93.91) (153.8,95.65) (153.8,95.40) (153.8,95.30) (153.8,95.48) (153.8,95.49) (153.8,95.43) (153.8,95.15) };
+\addplot[only marks,mark=*,mark size=2.6pt,hot] coordinates {(29.3,93.82)};
+\addplot[only marks,mark=square*,mark size=2.4pt,ink] coordinates {(153.8,95.74)};
+\legend{$3\times3$ kernel,$5\times5$ kernel,Deployed configuration,Best trial}
+\end{axis}
+\end{tikzpicture}
+\caption{The 19 completed Optuna trials after 3 epochs.}
+\label{fig:pareto}
+\end{figure}
+
+\textbf{Full training.}
+We trained both configurations for 12 epochs with three random seeds (Table~\ref{tab:full}).
+The larger network is better by 0.66 percentage points, which is more than the variation between seeds.
+It needs 5.2 times the parameters and 6.1 times the operations.
+
+\begin{table}[h]
+\centering\small
+\caption{Full training. Mean $\pm$ standard deviation for 3 seeds.}
+\label{tab:full}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & Deployed & Optuna best \\
+\midrule
+Parameters & \num{29290} & \num{153754} \\
+MACs & \num{1.92}\,M & \num{11.77}\,M \\
+Validation accuracy (\%) & $94.97\pm0.17$ & $95.85\pm0.21$ \\
+Test accuracy (\%) & $95.08\pm0.10$ & $95.74\pm0.08$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Decision.}
+We kept the small network. The gain is small in comparison with the cost, and label noise limits the possible accuracy (Section~\ref{sec:eval}).
+The best learning rate is close to the upper limit of its range, so a wider range could give a better result.
+
+\section{Evaluation}\label{sec:eval}
+\textbf{Baseline.} The nearest-centroid classifier assigns a sketch to the class with the closest mean training image in Euclidean distance.
+
+\begin{table}[h]
+\centering\small
+\caption{Results of the deployed model on the test set ($n=\num{10000}$).}
+\label{tab:results}
+\begin{tabular}{@{}lS[table-format=2.2]@{}}
+\toprule
+Measure & {Accuracy (\%)} \\
+\midrule
+Chance & 10.00 \\
+Nearest centroid & 69.58 \\
+\textbf{TinyDoodle, top-1} & \bfseries 94.98 \\
+TinyDoodle, top-3 & 98.27 \\
+\midrule
+Recognized by Google ($n=\num{9265}$) & 97.60 \\
+Not recognized by Google ($n=735$) & 61.90 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The \SI{95}{\percent} Wilson interval for top-1 accuracy is $[94.53, 95.39]$.
+Figure~\ref{fig:cm} shows the confusion matrix.
+House is the easiest class (\SI{98.3}{\percent}), and bat is the hardest (\SI{90.8}{\percent}).
+The largest errors are cat$\to$bat (35), fish$\to$bat (28), and flower$\to$tree (27).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.99\linewidth,height=0.99\linewidth,enlargelimits=false,y dir=reverse,
+  xtick={0,...,9},ytick={0,...,9},
+  xticklabels={apple,bat,car,cat,fish,flower,house,star,tree,umbrella},
+  yticklabels={apple,bat,car,cat,fish,flower,house,star,tree,umbrella},
+  x tick label style={rotate=45,anchor=east},tick label style={font=\scriptsize},tick style={draw=none},
+  xlabel={Predicted class},ylabel={True class},label style={font=\footnotesize},
+  colormap={ink}{color=(white) color=(ink!70)},point meta min=0,point meta max=45,
+  nodes near coords,nodes near coords style={font=\tiny,anchor=center,color=black,/pgf/number format/.cd,fixed,1000 sep={}}]
+\addplot[matrix plot*,mesh/cols=10,point meta=explicit] table[meta=n] {confusion.dat};
+\end{axis}
+\end{tikzpicture}
+\caption{Confusion matrix. Each row has \num{1000} sketches. The color scale stops at 45 to make the errors visible.}
+\label{fig:cm}
+\end{figure}
+
+\textbf{The EDA predicted the errors.}
+The recognition rate from Section~\ref{sec:eda} and our accuracy for each class have a Spearman correlation of $\rho=0.83$ ($p=0.003$, 10 classes).
+The classes that were hard for Google's model are also hard for ours.
+
+\textbf{Label noise.} Some confident errors are wrong labels, for example a clear car with the label ``umbrella''. A score of \SI{100}{\percent} is therefore not possible on this data.
+
+\textbf{Verdict.} The model meets the three criteria in Section~\ref{sec:business}. The third criterion was checked by hand only, with a few sketches.
+
+\section{Deployment}\label{sec:deploy}
+A FastAPI service loads the 125~KB model file once at startup.
+The browser sends the strokes to \texttt{POST /api/guess} at most once every \SI{150}{ms} while the user draws.
+The service validates the input, calls \texttt{rasterize()}, and returns the three most probable classes.
+On a laptop CPU (Ryzen~7 7435HS), the median response time is \SI{1.3}{ms} and the 99th percentile is \SI{2.5}{ms} for \num{1000} sequential local requests.
+The service does not store drawings.
+Six automated tests cover the rasterizer, the API, invalid input, and the example sketches.
+The service runs on the user's own computer. A public version needs HTTPS and a request limit.
+
+\section{Limitations and Next Steps}
+\begin{itemize}
+\item \textbf{Closed set.} The softmax always selects one of 10 classes, so a dog receives a wrong name, often with high confidence. The next step is a reject option.
+\item \textbf{Partial sketches.} Training used complete sketches, but the application classifies partial ones. We did not measure accuracy as a function of completion.
+\item \textbf{Scope.} The dataset has 345 classes. More classes need a larger model.
+\end{itemize}
+
+\begin{thebibliography}{9}\small
+\bibitem{crispdm} P.~Chapman et al. \emph{CRISP-DM 1.0: Step-by-step data mining guide}. SPSS, 2000.
+\bibitem{quickdraw} Google Creative Lab. \emph{The Quick, Draw! Dataset}. \url{https://github.com/googlecreativelab/quickdraw-dataset}. CC BY 4.0.
+\bibitem{adamw} I.~Loshchilov and F.~Hutter. Decoupled weight decay regularization. \emph{ICLR}, 2019.
+\bibitem{onecycle} L.~N.~Smith and N.~Topin. Super-convergence: Very fast training of neural networks using large learning rates. \emph{arXiv:1708.07120}, 2017.
+\bibitem{flaml} C.~Wang, Q.~Wu, M.~Weimer, and E.~Zhu. FLAML: A fast and lightweight AutoML library. \emph{MLSys}, 2021.
+\bibitem{optuna} T.~Akiba, S.~Sano, T.~Yanase, T.~Ohta, and M.~Koyama. Optuna: A next-generation hyperparameter optimization framework. \emph{KDD}, 2019.
+\end{thebibliography}
+
+\end{document}

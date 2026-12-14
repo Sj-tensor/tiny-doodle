@@ -1,5 +1,11 @@
 # TinyDoodle
 
+[![TinyDoodle guesses a cat while a person draws it. Click to watch the demo video.](reports/demo-preview.gif)](video1951599765.mp4)
+
+**[▶ Watch the demo video](video1951599765.mp4)** (9 minutes, with sound)
+
+**[📄 Read the project report (PDF)](report/report.pdf)**
+
 Draw a doodle on a web page. A small neural network guesses what it is.
 
 TinyDoodle knows 10 classes: apple, bat, car, cat, fish, flower, house, star, tree, and umbrella.
@@ -26,6 +32,7 @@ Open http://localhost:8000 and draw.
 python -m src.data      # download the doodles and make the images (about 1 minute, 60 MB)
 python -m src.train     # train (about 3 minutes on a 16-core CPU)
 python -m src.evaluate  # write the scores and figures to crisp-dm/5-evaluation
+python -m src.automl    # optional: AutoML check of the model (about 45 minutes)
 python -m pytest        # run the tests
 ```
 
@@ -39,6 +46,8 @@ python -m pytest        # run the tests
 | `app/frontend/` | Drawing page |
 | `tests/` | Tests |
 | `crisp-dm/` | The write-up, one part for each [CRISP-DM](https://en.wikipedia.org/wiki/Cross-industry_standard_process_for_data_mining) phase |
+| `report/` | The project report (LaTeX and PDF) |
+| `reports/` | Slides and speaking notes |
 | `notebooks/` | Early exploration |
 
 ## Data credit
